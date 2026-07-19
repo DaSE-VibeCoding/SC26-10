@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ChatGPT nested scroll/navigation fixture</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #f5f5f8;
+        color: #202027;
+      }
+
+      .application-shell {
+        height: 100%;
+        display: grid;
+        grid-template-rows: 52px minmax(0, 1fr);
+      }
+
+      .application-header {
+        display: flex;
+        align-items: center;
+        padding: 0 28px;
+        border-bottom: 1px solid #ddddE5;
+        background: #fff;
+        font-weight: 650;
+      }
+
+      .conversation-stage {
+        min-height: 0;
+        padding: 18px 460px 18px 32px;
+      }
+
+      /* This is deliberately the real scrolling element. #thread is a much
+         deeper content root and has no overflow of its own, matching the
+         nested wrappers used by the production ChatGPT page. */
+      #conversation-scrollport {
+        position: relative;
+        height: 100%;
+        max-width: 900px;
+        margin: 0 auto;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border: 1px solid #d9d9e2;
+        border-radius: 18px;
+        background: #ececf2;
+        /* Real hosts may opt into smooth scrolling. Navigation must temporarily
+           neutralize it, confirm the final geometry, then restore this value. */
+        scroll-behavior: smooth;
+      }
+
+      .sticky-chat-toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        height: 44px;
+        display: flex;
+        align-items: center;
+        padding: 0 18px;
+        border-bottom: 1px solid rgb(0 0 0 / 8%);
+        background: rgb(255 255 255 / 94%);
+        backdrop-filter: blur(8px);
+        font-size: 13px;
+        color: #60606f;
+      }
+
+      .presentation-shell,
+      #thread {
+        overflow: visible;
+      }
+
+      #thread {
+        width: min(760px, calc(100% - 40px));
+        margin: 0 auto;
+      }
+
+      .navigation-padding {
+        height: 520px;
+        pointer-events: none;
+      }
+
+      article[data-turn-id] {
+        margin: 0 0 34px;
+        overflow: hidden;
+        border: 1px solid #d8d8e2;
+        border-radius: 18px;
+        background: #fff;
+        box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+      }
+
+      .turn-chrome {
+        height: 32px;
+        display: flex;
+        align-items: center;
+        padding: 0 16px;
+        border-bottom: 1px solid #eeeeF3;
+        color: #858594;
+        font-size: 12px;
+      }
+
+      .message-shell {
+        position: relative;
+        padding: 24px 30px;
+      }
+
+      .message-shell-user {
+        min-height: var(--user-height);
+        background: #f7f5ff;
+      }
+
+      .message-shell-assistant {
+        min-height: var(--assistant-height);
+        border-top: 1px solid #e7e7ee;
+        background: #fff;
+      }
+
+      [data-message-author-role] {
+        position: relative;
+      }
+
+      .message-shell-user > [data-message-author-role] {
+        min-height: calc(var(--user-height) - 48px);
+      }
+
+      .message-shell-assistant > [data-message-author-role] {
+        min-height: calc(var(--assistant-height) - 48px);
+      }
+
+      .role-label {
+        margin: 0 0 10px;
+        color: #686878;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      [data-navigation-content] {
+        font-size: 16px;
+        line-height: 1.65;
+      }
+
+      .markdown p {
+        margin: 0 0 14px;
+      }
+    </style>
+    <script>
+      globalThis.chrome = {
+        runtime: {
+          id: "chat-navigator-nested-scroll-fixture",
+          lastError: null,
+          getURL: (path) => `../${path}`,
+          getManifest: () => ({ version: "nested-scroll-test" }),
+          sendMessage: (message, callback) => {
+            const result = message?.action === "stats"
+              ? { enabled: false, conversations: 0, messages: 0, attachments: 0, indexedBytes: 0 }
+              : message?.action === "status"
+                ? { enabled: false }
+                : [];
+            queueMicrotask(() => callback?.({ ok: true, result }));
+          }
+        },
+        storage: {
+          local: {
+            get: async (key) => {
+              const raw = sessionStorage.getItem(key);
+              return raw ? { [key]: JSON.parse(raw) } : {};
+            },
+            set: async (values) => {
+              Object.entries(values).forEach(([key, value]) => {
+                sessionStorage.setItem(key, JSON.stringify(value));
+              });
+            },
+            remove: async (key) => sessionStorage.removeItem(key)
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <div class="application-shell">
+      <header class="application-header">ChatGPT realistic nested conversation</header>
+      <main class="conversation-stage">
+        <div id="conversation-scrollport" data-testid="conversation-scrollport">
+          <div class="sticky-chat-toolbar" data-vcn-ignore>Conversation toolbar (44px sticky)</div>
+          <div class="presentation-shell" role="presentation">
+            <div id="thread" aria-label="Nested ChatGPT conversation">
+              <div class="navigation-padding" aria-hidden="true"></div>
+              <div id="turn-list"></div>
+              <div class="navigation-padding" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      (() => {
+        const heights = [
+          [126, 860],
+          [205, 440],
+          [142, 1320],
+          [272, 610],
+          [118, 980],
+          [226, 520]
+        ];
+        const assistantParagraphCounts = [24, 10, 40, 16, 30, 12];
+        const list = document.getElementById("turn-list");
+
+        function paragraph(text) {
+          const node = document.createElement("p");
+          node.textContent = text;
+          return node;
+        }
+
+        heights.forEach(([userHeight, assistantHeight], index) => {
+          const number = index + 1;
+          const article = document.createElement("article");
+          article.dataset.turnId = `nested-pair-${number}`;
+          article.dataset.testid = `conversation-turn-pair-${number}`;
+          article.dataset.pairIndex = String(index);
+          article.style.setProperty("--user-height", `${userHeight}px`);
+          article.style.setProperty("--assistant-height", `${assistantHeight}px`);
+
+          const chrome = document.createElement("div");
+          chrome.className = "turn-chrome";
+          chrome.dataset.vcnIgnore = "";
+          chrome.textContent = `Shared outer article ${number}`;
+
+          const userShell = document.createElement("div");
+          userShell.className = "message-shell message-shell-user";
+          const userRole = document.createElement("div");
+          userRole.dataset.messageAuthorRole = "user";
+          userRole.dataset.messageId = `nested-user-${number}`;
+          const userLabel = paragraph(`User message ${number}`);
+          userLabel.className = "role-label";
+          const userContent = document.createElement("div");
+          userContent.className = "whitespace-pre-wrap";
+          userContent.dataset.messageContent = "";
+          userContent.dataset.navigationContent = `user-${number}`;
+          userContent.textContent = `精准用户问题 ${number}：目录点击必须定位到这段用户正文的开头。`;
+          userRole.append(userLabel, userContent);
+          userShell.append(userRole);
+
+          const assistantShell = document.createElement("div");
+          assistantShell.className = "message-shell message-shell-assistant";
+          const assistantRole = document.createElement("div");
+          assistantRole.dataset.messageAuthorRole = "assistant";
+          assistantRole.dataset.messageId = `nested-assistant-${number}`;
+          const assistantLabel = paragraph(`Assistant message ${number}`);
+          assistantLabel.className = "role-label";
+          const assistantContent = document.createElement("div");
+          assistantContent.className = "markdown";
+          assistantContent.dataset.messageContent = "";
+          assistantContent.dataset.navigationContent = `assistant-${number}`;
+          assistantContent.append(
+            paragraph(`精准 AI 回答 ${number}：展开后的 AI 项必须定位到这段回答的开头。`),
+            ...Array.from({ length: assistantParagraphCounts[index] }, (_, paragraphIndex) =>
+              paragraph(`回答 ${number} 的差异高度填充段落 ${paragraphIndex + 1}。`)
+            )
+          );
+          assistantRole.append(assistantLabel, assistantContent);
+          assistantShell.append(assistantRole);
+
+          article.append(chrome, userShell, assistantShell);
+          list.append(article);
+        });
+
+        const scroller = document.getElementById("conversation-scrollport");
+        globalThis.__NESTED_CHAT__ = {
+          scroller,
+          thread: document.getElementById("thread"),
+          anchorOffset: 72,
+          turnCount: heights.length,
+          get maxScrollTop() {
+            return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          },
+          content(role, number) {
+            return document.querySelector(`[data-navigation-content="${role}-${number}"]`);
+          }
+        };
+      })();
+    </script>
+
+    <script src="../content/core.js"></script>
+    <script src="../content/adapters/base.js"></script>
+    <script src="../content/adapters/chatgpt.js"></script>
+    <script src="../content/adapters/gemini.js"></script>
+    <script>
+      const nestedAdapter = globalThis.__CHAT_NAVIGATOR__.adapters.find(
+        (adapter) => adapter.id === "chatgpt"
+      );
+      nestedAdapter.matches = () => true;
+      nestedAdapter.getConversationKey = () => "chatgpt:nested-scroll:route-a";
+    </script>
+    <script src="../content/scanner.js"></script>
+    <script src="../content/search-engine.js"></script>
+    <script src="../content/history-loader.js"></script>
+    <script src="../content/local-index.js"></script>
+    <script src="../content/ui.js"></script>
+    <script src="../content/index.js"></script>
+  </body>
+</html>

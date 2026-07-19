@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Chat Navigator",
+  "version": "0.3.4",
+  "description": "为 ChatGPT 和 Gemini 添加完整对话目录、精准搜索、本地历史搜索与附件索引。",
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/core.js",
+        "content/adapters/base.js",
+        "content/adapters/chatgpt.js",
+        "content/adapters/gemini.js",
+        "content/scanner.js",
+        "content/search-engine.js",
+        "content/history-loader.js",
+        "content/local-index.js",
+        "content/ui.js",
+        "content/index.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "content/styles.css"
+      ],
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*"
+      ]
+    }
+  ]
+}

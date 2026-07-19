@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模拟长对话 - ChatGPT</title>
+    <style>
+      body { margin: 0; background: #f3f3f5; color: #202027; font: 15px/1.6 system-ui, sans-serif; }
+      main { width: min(760px, calc(100% - 420px)); margin: 0 auto; padding: 40px 0 1400px; }
+      section { margin: 0 0 20px; padding: 18px 20px; border-radius: 16px; background: white; }
+      section[data-turn="user"] { margin-left: 130px; background: #e8e5ff; }
+      .markdown p { margin: 0; }
+      .attachment { margin-top: 12px; }
+      img { width: 160px; height: 100px; object-fit: cover; }
+      video { width: 160px; height: 90px; }
+    </style>
+    <script>
+      const localIndexMemory = {
+        enabled: false,
+        conversations: new Map(),
+        requests: []
+      };
+      globalThis.__LOCAL_INDEX_MEMORY__ = localIndexMemory;
+
+      function localIndexStats() {
+        const records = [...localIndexMemory.conversations.values()];
+        return {
+          enabled: localIndexMemory.enabled,
+          conversations: records.length,
+          messages: records.reduce((total, item) => total + (item.messages?.length || 0), 0),
+          attachments: records.reduce(
+            (total, item) => total + (item.attachments?.length || 0),
+            0
+          ),
+          indexedBytes: 0
+        };
+      }
+
+      function searchLocalIndex(query, options = {}) {
+        const terms = String(query || "")
+          .toLocaleLowerCase()
+          .split(/\s+/)
+          .filter(Boolean);
+        const requestedTypes = new Set(options.types || ["message", "attachment"]);
+        const requestedRoles = new Set(options.roles || []);
+        const results = [];
+        for (const record of localIndexMemory.conversations.values()) {
+          if (requestedTypes.has("message")) {
+            for (const message of record.messages || []) {
+              if (requestedRoles.size && !requestedRoles.has(message.role)) continue;
+              const folded = String(message.text || "").toLocaleLowerCase();
+              if (!terms.every((term) => folded.includes(term))) continue;
+              results.push({
+                type: "message",
+                conversationKey: record.conversationKey,
+                conversationTitle: record.title,
+                conversationUrl: record.url,
+                updatedAt: record.updatedAt,
+                id: message.id,
+                messageId: message.id,
+                role: message.role,
+                turnId: message.turnId,
+                turnOrder: message.turnOrder,
+                snippet: message.preview || message.text
+              });
+            }
+          }
+          if (requestedTypes.has("attachment")) {
+            for (const attachment of record.attachments || []) {
+              const folded = String(attachment.name || "").toLocaleLowerCase();
+              if (!terms.every((term) => folded.includes(term))) continue;
+              results.push({
+                type: "attachment",
+                conversationKey: record.conversationKey,
+                conversationTitle: record.title,
+                conversationUrl: record.url,
+                updatedAt: record.updatedAt,
+                id: attachment.id,
+                messageId: attachment.messageId,
+                name: attachment.name,
+                kind: attachment.kind,
+                turnId: attachment.turnId,
+                turnOrder: attachment.turnOrder,
+                snippet: attachment.name
+              });
+            }
+          }
+        }
+        return results.slice(0, options.limit || 100);
+      }
+
+      globalThis.chrome = {
+        runtime: {
+          id: "chat-navigator-fixture",
+          lastError: null,
+          getURL: (path) => `../${path}`,
+          getManifest: () => ({ version: "fixture-test" }),
+          sendMessage: (message, callback) => {
+            localIndexMemory.requests.push(message);
+            queueMicrotask(() => {
+              try {
+                let result;
+                const payload = message.payload || {};
+                switch (message.action) {
+                  case "enable":
+                    localIndexMemory.enabled = true;
+                    result = { enabled: true };
+                    break;
+                  case "disable":
+                    localIndexMemory.enabled = false;
+                    result = { enabled: false };
+                    break;
+                  case "status":
+                    result = { enabled: localIndexMemory.enabled };
+                    break;
+                  case "stats":
+                    result = localIndexStats();
+                    break;
+                  case "upsert":
+                    if (localIndexMemory.enabled) {
+                      localIndexMemory.conversations.set(
+                        payload.snapshot.conversationKey,
+                        payload.snapshot
+                      );
+                    }
+                    result = {
+                      stored: localIndexMemory.enabled,
+                      enabled: localIndexMemory.enabled
+                    };
+                    break;
+                  case "search":
+                    result = searchLocalIndex(payload.query, payload.options);
+                    break;
+                  case "clear": {
+                    const removed = localIndexMemory.conversations.size;
+                    localIndexMemory.conversations.clear();
+                    result = { cleared: true, removed };
+                    break;
+                  }
+                  case "list":
+                    result = [...localIndexMemory.conversations.values()];
+                    break;
+                  case "remove":
+                    result = {
+                      removed: localIndexMemory.conversations.delete(payload.conversationKey),
+                      conversationKey: payload.conversationKey
+                    };
+                    break;
+                  default:
+                    throw new Error(`Unsupported fixture action: ${message.action}`);
+                }
+                callback({ ok: true, result });
+              } catch (error) {
+                callback({
+                  ok: false,
+                  error: { code: "FIXTURE_ERROR", message: String(error.message || error) }
+                });
+              }
+            });
+          }
+        },
+        storage: {
+          local: {
+            get: async (key) => {
+              const value = sessionStorage.getItem(key);
+              return value ? { [key]: JSON.parse(value) } : {};
+            },
+            set: async (values) => {
+              Object.entries(values).forEach(([key, value]) => {
+                sessionStorage.setItem(key, JSON.stringify(value));
+              });
+            }
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <main id="thread">
+      <section data-turn="user" data-turn-id="turn-1" data-testid="conversation-turn-1">
+        <div data-message-author-role="user" data-message-id="message-1">
+          <p class="search-fixture">Project atlas planning uses alpha beta and the exact phrase.</p>
+          <div class="whitespace-pre-wrap">请阅读这份研究报告，并提炼核心结论。 Project atlas planning uses alpha beta and the exact phrase.</div>
+          <div class="attachment" data-testid="attachment" data-file-name="research-report.pdf">
+            <a href="https://example.test/files/research-report.pdf">research-report.pdf</a>
+            <span class="nested-attachment-duplicate" data-file-name="research-report.pdf">
+              <a href="https://example.test/files/research-report.pdf">research-report.pdf</a>
+            </span>
+          </div>
+        </div>
+      </section>
+      <section data-turn="assistant" data-turn-id="turn-2" data-testid="conversation-turn-2">
+        <div data-message-author-role="assistant" data-message-id="message-2">
+          <p class="search-fixture">Project atlas answer uses alpha gamma and the exact phrase.</p>
+          <div class="markdown"><p>报告的核心结论包括三个方面：效率、准确性和可扩展性。 Project atlas answer uses alpha gamma and the exact phrase.</p></div>
+          <button>复制</button>
+        </div>
+      </section>
+      <section data-turn="user" data-turn-id="turn-3" data-testid="conversation-turn-3">
+        <div data-message-author-role="user" data-message-id="message-3">
+          <p class="search-fixture">Project beta planning also combines alpha beta.</p>
+          <div class="whitespace-pre-wrap">帮我建立一个可以精准搜索长对话的索引方案。 Project beta planning also combines alpha beta.</div>
+          <img alt="architecture.png" src="data:image/png;base64,iVBORw0KGgo=" />
+          <video aria-label="demo.mp4" src="data:video/mp4;base64,AA"></video>
+        </div>
+      </section>
+      <section data-turn="assistant" data-turn-id="turn-4" data-testid="conversation-turn-4">
+        <div data-message-author-role="assistant" data-message-id="message-4">
+          <p class="search-fixture">Project delta answer compares beta gamma.</p>
+          <div class="markdown"><p>可以按消息角色、轮次和附件元数据建立增量索引。 Project delta answer compares beta gamma.</p></div>
+        </div>
+      </section>
+    </main>
+
+    <script src="../content/core.js"></script>
+    <script src="../content/adapters/base.js"></script>
+    <script src="../content/adapters/chatgpt.js"></script>
+    <script src="../content/adapters/gemini.js"></script>
+    <script>
+      globalThis.__CHAT_NAVIGATOR__.adapters.find((adapter) => adapter.id === "chatgpt").matches = () => true;
+    </script>
+    <script src="../content/scanner.js"></script>
+    <script src="../content/search-engine.js"></script>
+    <script src="../content/history-loader.js"></script>
+    <script src="../content/local-index.js"></script>
+    <script src="../content/ui.js"></script>
+    <script src="../content/index.js"></script>
+  </body>
+</html>
