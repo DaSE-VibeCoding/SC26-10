@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模拟长对话 - Gemini</title>
+    <style>
+      body { margin: 0; background: #f4f7fb; color: #1f2937; font: 15px/1.6 system-ui, sans-serif; }
+      main { width: min(780px, calc(100% - 420px)); margin: 0 auto; padding: 40px 0 400px; }
+      .conversation-container { margin-bottom: 28px; }
+      user-query, model-response { display: block; margin: 0 0 14px; padding: 18px 20px; border-radius: 18px; background: white; }
+      user-query { margin-left: 140px; background: #e4efff; }
+      user-query-file-preview { display: block; margin-top: 10px; }
+      img { width: 140px; height: 92px; object-fit: cover; }
+    </style>
+    <script>
+      globalThis.chrome = {
+        runtime: {
+          id: "chat-navigator-fixture",
+          lastError: null,
+          getURL: (path) => `../${path}`,
+          getManifest: () => ({ version: "fixture-test" }),
+          sendMessage: (message, callback) => {
+            queueMicrotask(() => {
+              const results = {
+                enable: { enabled: true },
+                disable: { enabled: false },
+                status: { enabled: false },
+                stats: {
+                  enabled: false,
+                  conversations: 0,
+                  messages: 0,
+                  attachments: 0,
+                  indexedBytes: 0
+                },
+                search: [],
+                clear: { cleared: true, removed: 0 }
+              };
+              callback({ ok: true, result: results[message.action] || {} });
+            });
+          }
+        },
+        storage: {
+          local: {
+            get: async (key) => {
+              const value = sessionStorage.getItem(key);
+              return value ? { [key]: JSON.parse(value) } : {};
+            },
+            set: async (values) => {
+              Object.entries(values).forEach(([key, value]) => {
+                sessionStorage.setItem(key, JSON.stringify(value));
+              });
+            }
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <main id="chat-history">
+      <infinite-scroller class="chat-history" data-test-id="chat-history-container">
+        <div class="conversation-container" id="conversation-1">
+          <user-query data-test-draft-id="gemini-user-1">
+            <p class="query-text">请用 Gemini 分析这份实验数据。</p>
+            <user-query-file-preview>
+              <button aria-label="experiment-data.csv">experiment-data.csv</button>
+            </user-query-file-preview>
+          </user-query>
+          <model-response id="gemini-model-1">
+            <message-content>Gemini 已完成数据检查，发现两个显著趋势。</message-content>
+          </model-response>
+        </div>
+        <div class="conversation-container" id="conversation-2">
+          <user-query data-test-draft-id="gemini-user-2">
+            <p class="query-text">结合这张截图解释第二个趋势。</p>
+            <img data-test-id="uploaded-img" alt="trend-screenshot.png" src="data:image/png;base64,iVBORw0KGgo=" />
+          </user-query>
+          <model-response id="gemini-model-2">
+            <message-content>第二个趋势显示高负载区间的方差明显增加。</message-content>
+          </model-response>
+        </div>
+      </infinite-scroller>
+    </main>
+
+    <script src="../content/core.js"></script>
+    <script src="../content/adapters/base.js"></script>
+    <script src="../content/adapters/chatgpt.js"></script>
+    <script src="../content/adapters/gemini.js"></script>
+    <script>
+      globalThis.__CHAT_NAVIGATOR__.adapters.find((adapter) => adapter.id === "gemini").matches = () => true;
+    </script>
+    <script src="../content/scanner.js"></script>
+    <script src="../content/search-engine.js"></script>
+    <script src="../content/history-loader.js"></script>
+    <script src="../content/local-index.js"></script>
+    <script src="../content/ui.js"></script>
+    <script src="../content/index.js"></script>
+  </body>
+</html>

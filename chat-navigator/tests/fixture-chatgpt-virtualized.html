@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ChatGPT virtualized conversation fixture</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #f4f4f7; color: #202027; }
+      main { width: min(800px, calc(100% - 440px)); margin: 24px auto; }
+      h1 { margin: 0 0 12px; font-size: 18px; }
+
+      #thread {
+        position: relative;
+        height: 540px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border: 1px solid #d8d8e0;
+        border-radius: 18px;
+        background: #ececf1;
+      }
+
+      #virtual-spacer {
+        position: relative;
+        width: 100%;
+      }
+
+      #virtual-layer {
+        position: absolute;
+        inset: 0;
+      }
+
+      section[data-turn] {
+        position: absolute;
+        left: 18px;
+        right: 18px;
+        height: 126px;
+        margin: 0;
+        padding: 16px 18px;
+        overflow: hidden;
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+      }
+
+      section[data-turn="user"] {
+        left: 128px;
+        background: #e8e5ff;
+      }
+
+      .message-label { margin: 0 0 6px; font-size: 12px; color: #676778; }
+      .whitespace-pre-wrap,
+      .markdown { font-size: 15px; line-height: 1.55; }
+    </style>
+    <script>
+      globalThis.chrome = {
+        runtime: {
+          id: "chat-navigator-virtual-fixture",
+          lastError: null,
+          getURL: (path) => `../${path}`,
+          getManifest: () => ({ version: "virtual-fixture-test" }),
+          sendMessage: (message, callback) => {
+            const result = message?.action === "stats"
+              ? { enabled: false, conversations: 0, messages: 0, attachments: 0, indexedBytes: 0 }
+              : message?.action === "status"
+                ? { enabled: false }
+                : [];
+            queueMicrotask(() => callback?.({ ok: true, result }));
+          }
+        },
+        storage: {
+          local: {
+            get: async (key) => {
+              const raw = sessionStorage.getItem(key);
+              return raw ? { [key]: JSON.parse(raw) } : {};
+            },
+            set: async (values) => {
+              Object.entries(values).forEach(([key, value]) => {
+                sessionStorage.setItem(key, JSON.stringify(value));
+              });
+            }
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Virtualized conversation: 30 total messages, 6 mounted at a time</h1>
+      <div id="thread" aria-label="Virtualized ChatGPT conversation">
+        <div id="virtual-spacer">
+          <div id="virtual-layer"></div>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      (() => {
+        const TOTAL_MESSAGES = 30;
+        const WINDOW_SIZE = 6;
+        const ITEM_HEIGHT = 150;
+        const scroller = document.getElementById("thread");
+        const spacer = document.getElementById("virtual-spacer");
+        const layer = document.getElementById("virtual-layer");
+        const renderLog = [];
+        let conversationKey = "route-a";
+        let renderedStart = -1;
+        let renderFrame = 0;
+
+        spacer.style.height = `${TOTAL_MESSAGES * ITEM_HEIGHT}px`;
+
+        function clamp(value, min, max) {
+          return Math.min(Math.max(value, min), max);
+        }
+
+        function getStartForScrollTop(scrollTop) {
+          const anchorIndex = Math.floor(scrollTop / ITEM_HEIGHT);
+          return clamp(anchorIndex - 2, 0, TOTAL_MESSAGES - WINDOW_SIZE);
+        }
+
+        function createMessage(index) {
+          const number = index + 1;
+          const role = index % 2 === 0 ? "user" : "assistant";
+          const section = document.createElement("section");
+          section.dataset.turn = role;
+          section.dataset.turnId = `virtual-${conversationKey}-turn-${number}`;
+          section.dataset.testid = `conversation-${conversationKey}-turn-${number}`;
+          section.dataset.virtualIndex = String(index);
+          section.dataset.virtualConversation = conversationKey;
+          section.style.top = `${index * ITEM_HEIGHT + 12}px`;
+
+          const message = document.createElement("div");
+          message.dataset.messageAuthorRole = role;
+          message.dataset.messageId = `virtual-${conversationKey}-message-${number}`;
+
+          const label = document.createElement("p");
+          label.className = "message-label";
+          label.textContent = `${role === "user" ? "User" : "Assistant"} · ${number} / ${TOTAL_MESSAGES}`;
+          const content = document.createElement("div");
+          content.className = role === "user" ? "whitespace-pre-wrap" : "markdown";
+          content.textContent = `Virtual ${conversationKey} message ${String(number).padStart(2, "0")} has a stable identity and unique navigation target.`;
+          message.append(label, content);
+          section.append(message);
+          return section;
+        }
+
+        function renderWindow(start = getStartForScrollTop(scroller.scrollTop)) {
+          const normalizedStart = clamp(start, 0, TOTAL_MESSAGES - WINDOW_SIZE);
+          if (normalizedStart === renderedStart && layer.childElementCount === WINDOW_SIZE) return;
+          renderedStart = normalizedStart;
+          layer.replaceChildren(
+            ...Array.from({ length: WINDOW_SIZE }, (_, offset) =>
+              createMessage(normalizedStart + offset)
+            )
+          );
+          renderLog.push({
+            start: normalizedStart,
+            scrollTop: scroller.scrollTop,
+            at: performance.now()
+          });
+          document.dispatchEvent(
+            new CustomEvent("virtual-window-rendered", {
+              detail: { start: normalizedStart }
+            })
+          );
+        }
+
+        function scheduleRender() {
+          cancelAnimationFrame(renderFrame);
+          renderFrame = requestAnimationFrame(() => renderWindow());
+        }
+
+        function scrollToIndex(index) {
+          const normalizedIndex = clamp(Number(index) || 0, 0, TOTAL_MESSAGES - 1);
+          const desiredTop = normalizedIndex * ITEM_HEIGHT - (scroller.clientHeight - ITEM_HEIGHT) / 2;
+          scroller.scrollTop = clamp(
+            desiredTop,
+            0,
+            scroller.scrollHeight - scroller.clientHeight
+          );
+          renderWindow();
+        }
+
+        function switchConversation(nextKey, index = 0) {
+          conversationKey = String(nextKey || "route-a");
+          renderedStart = -1;
+          scrollToIndex(index);
+          globalThis.dispatchEvent(new PopStateEvent("popstate"));
+        }
+
+        scroller.addEventListener("scroll", scheduleRender, { passive: true });
+        renderWindow(0);
+
+        globalThis.__VIRTUAL_CHAT__ = {
+          totalMessages: TOTAL_MESSAGES,
+          windowSize: WINDOW_SIZE,
+          itemHeight: ITEM_HEIGHT,
+          scroller,
+          renderLog,
+          renderWindow,
+          scrollToIndex,
+          switchConversation,
+          get conversationKey() { return conversationKey; },
+          get renderedStart() { return renderedStart; },
+          get renderedIndices() {
+            return [...layer.querySelectorAll("[data-virtual-index]")].map((element) =>
+              Number(element.dataset.virtualIndex)
+            );
+          }
+        };
+      })();
+    </script>
+
+    <script src="../content/core.js"></script>
+    <script src="../content/adapters/base.js"></script>
+    <script src="../content/adapters/chatgpt.js"></script>
+    <script src="../content/adapters/gemini.js"></script>
+    <script>
+      const virtualChatgptAdapter = globalThis.__CHAT_NAVIGATOR__.adapters.find(
+        (adapter) => adapter.id === "chatgpt"
+      );
+      virtualChatgptAdapter.matches = () => true;
+      virtualChatgptAdapter.getConversationKey = () =>
+        `chatgpt:virtual:${globalThis.__VIRTUAL_CHAT__?.conversationKey || "route-a"}`;
+    </script>
+    <script src="../content/scanner.js"></script>
+    <script src="../content/search-engine.js"></script>
+    <script src="../content/history-loader.js"></script>
+    <script src="../content/local-index.js"></script>
+    <script src="../content/ui.js"></script>
+    <script src="../content/index.js"></script>
+  </body>
+</html>

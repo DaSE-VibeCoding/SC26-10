@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ChatGPT recycled virtual node pool fixture</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #f4f4f7; color: #202027; }
+      main { width: min(800px, calc(100% - 440px)); margin: 24px auto; }
+      h1 { margin: 0 0 12px; font-size: 18px; }
+
+      #thread {
+        position: relative;
+        height: 540px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border: 1px solid #d8d8e0;
+        border-radius: 18px;
+        background: #ececf1;
+      }
+
+      #virtual-spacer {
+        position: relative;
+        width: 100%;
+      }
+
+      #virtual-layer {
+        position: absolute;
+        inset: 0;
+      }
+
+      section[data-pool-slot] {
+        position: absolute;
+        left: 18px;
+        right: 18px;
+        height: 126px;
+        margin: 0;
+        padding: 16px 18px;
+        overflow: hidden;
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+      }
+
+      section[data-turn="user"] {
+        left: 128px;
+        background: #e8e5ff;
+      }
+
+      .message-label { margin: 0 0 6px; font-size: 12px; color: #676778; }
+      .whitespace-pre-wrap,
+      .markdown { font-size: 15px; line-height: 1.55; }
+    </style>
+    <script>
+      globalThis.chrome = {
+        runtime: {
+          id: "chat-navigator-recycled-pool-fixture",
+          lastError: null,
+          getURL: (path) => `../${path}`,
+          getManifest: () => ({ version: "recycled-pool-fixture-test" }),
+          sendMessage: (message, callback) => {
+            const result = message?.action === "stats"
+              ? { enabled: false, conversations: 0, messages: 0, attachments: 0, indexedBytes: 0 }
+              : message?.action === "status"
+                ? { enabled: false }
+                : [];
+            queueMicrotask(() => callback?.({ ok: true, result }));
+          }
+        },
+        storage: {
+          local: {
+            get: async (key) => {
+              const raw = sessionStorage.getItem(key);
+              return raw ? { [key]: JSON.parse(raw) } : {};
+            },
+            set: async (values) => {
+              Object.entries(values).forEach(([key, value]) => {
+                sessionStorage.setItem(key, JSON.stringify(value));
+              });
+            }
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>30 messages rendered by the same six recycled DOM elements</h1>
+      <div id="thread" aria-label="Recycled virtual ChatGPT conversation">
+        <div id="virtual-spacer">
+          <div id="virtual-layer"></div>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      (() => {
+        const TOTAL_MESSAGES = 30;
+        const WINDOW_SIZE = 6;
+        const ITEM_HEIGHT = 150;
+        const NATIVE_DUPLICATE_INDICES = new Set([8, 18]);
+        const ANONYMOUS_DUPLICATE_INDICES = new Set([10, 12]);
+        const scroller = document.getElementById("thread");
+        const spacer = document.getElementById("virtual-spacer");
+        const layer = document.getElementById("virtual-layer");
+        const blockedIndices = new Set();
+        const renderLog = [];
+        let renderedStart = -1;
+        let renderFrame = 0;
+
+        spacer.style.height = `${TOTAL_MESSAGES * ITEM_HEIGHT}px`;
+
+        function clamp(value, min, max) {
+          return Math.min(Math.max(value, min), max);
+        }
+
+        function getStartForScrollTop(scrollTop) {
+          const anchorIndex = Math.floor(scrollTop / ITEM_HEIGHT);
+          return clamp(anchorIndex - 2, 0, TOTAL_MESSAGES - WINDOW_SIZE);
+        }
+
+        function createPoolNode(slot) {
+          const section = document.createElement("section");
+          section.dataset.poolSlot = String(slot);
+          section.dataset.poolCreationSerial = `fixed-pool-node-${slot}`;
+
+          const message = document.createElement("div");
+          const label = document.createElement("p");
+          label.className = "message-label";
+          const content = document.createElement("div");
+          message.append(label, content);
+          section.append(message);
+          return section;
+        }
+
+        // The children are created exactly once. renderWindow only mutates their
+        // IDs, roles, text and absolute positions, matching a recycled node pool.
+        const poolNodes = Array.from({ length: WINDOW_SIZE }, (_, slot) =>
+          createPoolNode(slot)
+        );
+        layer.append(...poolNodes);
+
+        function renderMessage(section, index) {
+          const message = section.firstElementChild;
+          const label = message.children[0];
+          const content = message.children[1];
+          section.style.top = `${index * ITEM_HEIGHT + 12}px`;
+          section.dataset.virtualIndex = String(index);
+
+          if (blockedIndices.has(index)) {
+            section.style.visibility = "hidden";
+            section.dataset.blockedVirtualIndex = String(index);
+            section.removeAttribute("data-turn");
+            section.removeAttribute("data-turn-id");
+            section.removeAttribute("data-message-id");
+            section.removeAttribute("data-testid");
+            message.removeAttribute("data-message-author-role");
+            message.removeAttribute("data-message-id");
+            label.textContent = `Unavailable virtual message ${index + 1}`;
+            content.className = "pool-placeholder";
+            content.textContent = `The recycled pool slot is connected but message ${index + 1} is not mounted.`;
+            return;
+          }
+
+          const number = index + 1;
+          const role = index % 2 === 0 ? "user" : "assistant";
+          const anonymousDuplicate = ANONYMOUS_DUPLICATE_INDICES.has(index);
+          section.style.visibility = "visible";
+          delete section.dataset.blockedVirtualIndex;
+          section.dataset.turn = role;
+          message.dataset.messageAuthorRole = role;
+          if (anonymousDuplicate) {
+            section.removeAttribute("data-turn-id");
+            section.removeAttribute("data-message-id");
+            section.removeAttribute("data-testid");
+            message.removeAttribute("data-message-id");
+          } else {
+            section.dataset.turnId = `pool-turn-${number}`;
+            section.dataset.messageId = `pool-message-${number}`;
+            section.dataset.testid = `conversation-turn-${number}`;
+            message.dataset.messageId = `pool-inner-message-${number}`;
+          }
+          label.textContent = `${role === "user" ? "User" : "Assistant"} recycled ${number} / ${TOTAL_MESSAGES}`;
+          content.className = role === "user" ? "whitespace-pre-wrap" : "markdown";
+          content.textContent = NATIVE_DUPLICATE_INDICES.has(index)
+            ? "Same-role duplicate text whose native message ID must remain authoritative."
+            : anonymousDuplicate
+              ? "Same-role anonymous duplicate text with no native message identity."
+              : `Recycled pool message ${String(number).padStart(2, "0")} has exact body token POOL-BODY-${number}.`;
+        }
+
+        function renderWindow(start = getStartForScrollTop(scroller.scrollTop), force = false) {
+          const normalizedStart = clamp(start, 0, TOTAL_MESSAGES - WINDOW_SIZE);
+          if (!force && normalizedStart === renderedStart) return;
+          renderedStart = normalizedStart;
+          poolNodes.forEach((section, slot) => {
+            renderMessage(section, normalizedStart + slot);
+          });
+          renderLog.push({
+            start: normalizedStart,
+            scrollTop: scroller.scrollTop,
+            serials: poolNodes.map((node) => node.dataset.poolCreationSerial),
+            at: performance.now()
+          });
+          document.dispatchEvent(
+            new CustomEvent("recycled-window-rendered", {
+              detail: { start: normalizedStart }
+            })
+          );
+        }
+
+        function scheduleRender() {
+          cancelAnimationFrame(renderFrame);
+          renderFrame = requestAnimationFrame(() => renderWindow());
+        }
+
+        function scrollToIndex(index) {
+          const normalizedIndex = clamp(Number(index) || 0, 0, TOTAL_MESSAGES - 1);
+          const desiredTop = normalizedIndex * ITEM_HEIGHT - (scroller.clientHeight - ITEM_HEIGHT) / 2;
+          scroller.scrollTop = clamp(
+            desiredTop,
+            0,
+            scroller.scrollHeight - scroller.clientHeight
+          );
+          renderWindow();
+        }
+
+        function setIndexBlocked(index, blocked = true) {
+          const normalizedIndex = clamp(Number(index) || 0, 0, TOTAL_MESSAGES - 1);
+          if (blocked) blockedIndices.add(normalizedIndex);
+          else blockedIndices.delete(normalizedIndex);
+          renderWindow(renderedStart, true);
+        }
+
+        scroller.addEventListener("scroll", scheduleRender, { passive: true });
+        renderWindow(0, true);
+
+        globalThis.__RECYCLED_POOL_CHAT__ = {
+          totalMessages: TOTAL_MESSAGES,
+          windowSize: WINDOW_SIZE,
+          itemHeight: ITEM_HEIGHT,
+          scroller,
+          poolNodes,
+          renderLog,
+          renderWindow,
+          scrollToIndex,
+          setIndexBlocked,
+          get renderedStart() { return renderedStart; },
+          get renderedIndices() {
+            return poolNodes
+              .filter((element) => !element.hasAttribute("data-blocked-virtual-index"))
+              .map((element) => Number(element.dataset.virtualIndex));
+          },
+          get poolSerials() {
+            return poolNodes.map((node) => node.dataset.poolCreationSerial);
+          },
+          nativeDuplicateIndices: [...NATIVE_DUPLICATE_INDICES],
+          anonymousDuplicateIndices: [...ANONYMOUS_DUPLICATE_INDICES]
+        };
+      })();
+    </script>
+
+    <script src="../content/core.js"></script>
+    <script src="../content/adapters/base.js"></script>
+    <script src="../content/adapters/chatgpt.js"></script>
+    <script src="../content/adapters/gemini.js"></script>
+    <script>
+      const recycledChatgptAdapter = globalThis.__CHAT_NAVIGATOR__.adapters.find(
+        (adapter) => adapter.id === "chatgpt"
+      );
+      recycledChatgptAdapter.matches = () => true;
+      recycledChatgptAdapter.getConversationKey = () => "chatgpt:recycled-pool:route-a";
+    </script>
+    <script src="../content/scanner.js"></script>
+    <script src="../content/search-engine.js"></script>
+    <script src="../content/history-loader.js"></script>
+    <script src="../content/local-index.js"></script>
+    <script src="../content/ui.js"></script>
+    <script src="../content/index.js"></script>
+  </body>
+</html>
